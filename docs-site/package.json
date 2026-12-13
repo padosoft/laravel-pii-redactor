@@ -10,7 +10,7 @@
     "check": "node scripts/check-no-raw-html.mjs"
   },
   "dependencies": {
-    "@docmd/core": "0.8.6",
+    "@docmd/core": "0.10.3",
     "@huggingface/transformers": "^4.2.0",
     "docmd-search": "^0.1.0-alpha.0",
     "onnxruntime-node": "1.24.3"
