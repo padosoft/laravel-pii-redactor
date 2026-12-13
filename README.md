@@ -37,6 +37,7 @@ $report = Pii::scan('Telefono +39 333 1234567 e P.IVA 12345678903.');
 - [Comparison vs alternatives](#comparison-vs-alternatives)
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [v2.0 — application dictionary + numbered placeholders](#v20--application-dictionary--numbered-placeholders)
 - [Usage examples](#usage-examples)
 - [Laravel integration recipes](#laravel-integration-recipes)
 - [Web Panel UI](#web-panel-ui)
@@ -47,6 +48,7 @@ $report = Pii::scan('Telefono +39 333 1234567 e P.IVA 12345678903.');
 - [Testing — Default + Live](#testing--default--live)
 - [Performance](#performance)
 - [Roadmap](#roadmap)
+- [Upgrade guide v1 → v2](#upgrade-guide-v1--v2)
 - [Migration guide v0.x → v1.0](#migration-guide-v0x--v10)
 - [Contributing](#contributing)
 - [Security](#security)
@@ -121,9 +123,11 @@ When two detectors emit overlapping byte ranges (e.g. an email-shaped string tha
 - **`ItalyPack` (default — 4 detectors)**:
   - `codice_fiscale` — 16-char Italian fiscal code with full CIN checksum (Decreto Ministeriale 23/12/1976).
   - `p_iva` — 11-digit Italian VAT with Luhn-style checksum + zero-payload sentinel rejection.
-  - `phone_it` — Italian mobile + landline (with optional `+39` / `0039` prefix).
-  - `address_it` — Italian street address heuristic (Via / Viale / Piazza / Corso / Largo / Strada / Vicolo / Lungomare + compound forms `Via dei`, `Via della`, `Via d'…`); civic number + 5-digit CAP + city optional.
-- **4 pluggable redaction strategies**: `MaskStrategy`, `HashStrategy` (deterministic, salt-derived, namespaced per detector), `TokeniseStrategy` (reversible pseudonymisation with `detokenise()` + `dumpMap()` / `loadMap()` for cross-process recovery), `DropStrategy`.
+  - `phone_it` — Italian mobile + landline (with optional `+39` / `0039` prefix), including the dictated 3-3-4 form `333 123 4567` (v2.0). Dates (`12/03/2026`, `01 02 2026`, `2026-03-12`), times, amounts, `CAP 50100` and badge / matricola numbers are never taken for a phone (v2.0, configurable).
+  - `address_it` — Italian street address heuristic (Via / Viale / Piazza / Corso / Largo / Strada / Vicolo / Lungomare + compound forms `Via dei`, `Via della`, `Via d'…`); civic number + 5-digit CAP + city optional. v2.0: confidence score + threshold (default: civic number required, so «piazza della Signoria alle 14» is left alone).
+- **Application dictionary (v2.0)** — `DictionaryDetector` matches the names your app knows (people, sites, departments, companies, address-book labels): case- and accent-insensitive, apostrophes (`D'Angelo`), «Nome Cognome» and «Cognome Nome», bare surname / first name with **all candidates** when ambiguous, Italian stopwords and common words to avoid false positives. Token-index lookup: ~0.03 ms per message with 20,000 entries.
+- **Numbered placeholders (v2.0)** — `Pii::redactWithPlaceholders()` returns `[persona-1]`, `[sede-2]`, `[email-1]`… stable across the messages of a conversation, plus the **map placeholder → candidate ids**. The map is returned, never stored: no table, no plain-text PII persisted.
+- **5 pluggable redaction strategies** (`numbered` added in v2.0): `MaskStrategy`, `HashStrategy` (deterministic, salt-derived, namespaced per detector), `TokeniseStrategy` (reversible pseudonymisation with `detokenise()` + `dumpMap()` / `loadMap()` for cross-process recovery), `DropStrategy`.
 - **Persistent reverse-map storage (v0.2)** — `TokenStore` interface + `InMemoryTokenStore` (default, process-local) + `DatabaseTokenStore` (Eloquent-backed, shipped migration `pii_token_maps`). The same `[tok:...]` token detokenises across deploys / queue workers when the database driver is wired. Switch via `PII_REDACTOR_TOKEN_STORE=database` and run `php artisan vendor:publish --tag=pii-redactor-migrations && php artisan migrate`.
 - **Tenant-aware reversible vault (v1.4)** — bind a `Padosoft\PiiRedactor\Contracts\TenantResolver` (single-tenant hosts use the bundled `DefaultTenantResolver` and notice nothing) and the vault isolates per tenant on **every driver**: `DatabaseTokenStore` (rows scoped by `tenant_id`, `UNIQUE(tenant_id, token)`), `InMemoryTokenStore` (per-tenant buckets) and `CacheTokenStore` (per-tenant key namespace) scope every read/write — `clear()` wipes only the active tenant — and `TokeniseStrategy` namespaces its salt per tenant, so the **same PII yields a different token per tenant** and a token can only ever be detokenised within its own tenant. Run the `add_tenant_id_to_pii_token_maps_table` migration (backfills existing rows to `default`). Fully additive: with no resolver bound — and for the **legacy/default tenant** — behaviour is byte-for-byte identical to v1.3 (bare salt + unsegmented keys); only non-default tenants get namespaced salt + segmented keys.
 - **Audit-trail event (v0.2)** — opt-in `PiiRedactionPerformed` Laravel event fired after a `redact()` call that **produced at least one detection**, when `PII_REDACTOR_AUDIT_TRAIL=true` (or the structured `audit_trail.enabled` key is set). No-op redactions (engine disabled, empty input, zero detections) skip the dispatch — the event signals "redaction occurred", not "request processed". Event carries **counts only** (detector → match count, total, strategy name) — NEVER raw PII or redacted output. GDPR-friendly by construction.
@@ -141,7 +145,7 @@ When two detectors emit overlapping byte ranges (e.g. an email-shaped string tha
 - **`Pii::extend()` registry** for custom detectors (`custom_codice_iscrizione_albo`, project-specific account ids, etc.).
 - **Artisan command** — `php artisan pii:scan path/to/file.txt --pretty` or `cat data | php artisan pii:scan --from=stdin` (samples masked by default; pass `--show-samples` for raw values during interactive forensics).
 - **Standalone-agnostic** — zero coupling to AskMyDocs / sister packages, enforced by an architecture test.
-- **PHP 8.3 / 8.4 / 8.5** × **Laravel 12 / 13** matrix. Pint + PHPStan level 6 + 400+ PHPUnit tests on every push.
+- **PHP 8.3 / 8.4 / 8.5** × **Laravel 12 / 13** matrix. Pint + PHPStan level 6 + 730+ PHPUnit tests on every push.
 - **Padosoft AI vibe-coding pack** (`.claude/`) — Claude Code skills (R36 review loop, R10–R37 rules) + agents (review pre-push) + commands (`/create-job`, `/domain-scaffold`).
 
 ---
@@ -399,6 +403,83 @@ use Padosoft\PiiRedactor\Strategies\HashStrategy;
 $hashed = Pii::redact('mario@example.com', new HashStrategy(salt: env('PII_REDACTOR_SALT')));
 // "[hash:f72a1b09abc12345]"  (16 hex chars — 64-bit namespace)
 ```
+
+
+---
+
+## v2.0 — application dictionary + numbered placeholders
+
+Regex detectors cannot know that «Rossi» is one of your employees or that «Firenze Centro» is one of your sites. v2.0 lets the **application** supply that dictionary — per request, per tenant — and returns numbered placeholders whose meaning stays on your side.
+
+```php
+use Padosoft\PiiRedactor\Detectors\DictionaryDetector;
+use Padosoft\PiiRedactor\Dictionary\DictionaryEntry;
+use Padosoft\PiiRedactor\Dictionary\DictionaryOptions;
+use Padosoft\PiiRedactor\Facades\Pii;
+
+// 1. The dictionary of the current tenant (iterable, Closure, DictionaryProvider or a prebuilt DictionaryIndex).
+$dictionary = new DictionaryDetector(
+    fn () => [
+        DictionaryEntry::person(12, 'Mario', 'Rossi'),
+        DictionaryEntry::person(13, 'Luca', 'Rossi'),
+        DictionaryEntry::term('sede', 1, 'Firenze Centro'),
+        DictionaryEntry::term('reparto', 3, 'Logistica', aliases: ['Magazzino']),
+    ],
+    app(DictionaryOptions::class),          // from config('pii-redactor.dictionary')
+);
+
+// 2. Per-call engine (the singleton is untouched), numbered placeholders + map.
+$turn1 = Pii::withDetector($dictionary)->redactWithPlaceholders(
+    'Sposta Mario Rossi a Firenze Centro dal 12/03/2026, chiamalo al 333 123 4567.'
+);
+$turn1->text; // "Sposta [persona-1] a [sede-1] dal 12/03/2026, chiamalo al [telefono-1]."
+
+// 3. Next message of the same conversation: pass the map back → same numbering.
+$turn2 = Pii::withDetector($dictionary)->redactWithPlaceholders('E Rossi?', $turn1->map->toArray());
+$turn2->text;                                   // "E [persona-2]?"
+$turn2->map->candidates('[persona-2]');         // two candidates: ids 12 and 13 (ambiguous surname)
+$turn2->map->placeholdersIn($aiAnswer);         // which placeholders the AI used
+```
+
+**Matching rules (Italian-first, all configurable in `config('pii-redactor.dictionary')`):**
+
+| Text | Matches | Why |
+|---|---|---|
+| `Mario Rossi`, `rossi mario`, `MARIO ROSSI` | Mario Rossi (12) | full name, both orders, case-insensitive |
+| `Niccolò D'Angelo`, `niccolo' d’angelo` | Niccolò D'Angelo | accents folded, `'` / `’` / accent-apostrophe |
+| `Rossi` | 12 **and** 13 | bare surname → every candidate (`single_token: candidates`) |
+| `Giulia` | the only Giulia | bare first name with one owner |
+| `Rossini`, `Mariotti` | — | whole words only |
+| `Domenica lavoro`, `del bianco` | — | stopwords (days, months, prepositions, HR words) are never bare names |
+| `la maglietta rosa costa poco` | — | common words that are also names match alone only when capitalised mid-sentence |
+| `Rossi. Mario arriva` | two matches | phrases never join across punctuation |
+
+`single_token` = `candidates` (default) · `unique` (bare tokens only when one entry owns them) · `off` (full names and terms only).
+
+**Map format** (`$result->map->toArray()`, safe to keep in the conversation state; never written by the package):
+
+```php
+[
+    'version' => 1,
+    'secret'  => '…32 hex…',        // per-session key for value fingerprints
+    'entries' => [
+        '[persona-2]' => [
+            'type' => 'persona', 'prefix' => 'persona', 'number' => 2, 'detector' => 'dictionary',
+            'key' => 'c:persona:persona#12|persona#13',
+            'candidates' => [
+                ['type' => 'persona', 'id' => 12, 'match' => 'last_name'],
+                ['type' => 'persona', 'id' => 13, 'match' => 'last_name'],
+            ],
+        ],
+        '[telefono-1]' => [
+            'type' => 'phone_it', 'prefix' => 'telefono', 'number' => 1, 'detector' => 'phone_it',
+            'key' => 'v:phone_it:…hmac…', 'candidates' => [],
+        ],
+    ],
+]
+```
+
+No plain text by default: dictionary matches carry only the ids you supplied; pattern matches (e-mail, phone, IBAN…) carry a keyed HMAC so the same value reuses its placeholder. Set `placeholders.include_originals = true` only if you need to restore the values yourself. Prefixes per type (`placeholders.prefixes`) and the format (`[%s-%d]`) are configurable.
 
 ---
 
@@ -931,6 +1012,21 @@ Concrete numbers for the synchronous, deterministic path (no NER, no cache hit),
 | 1 MB document                   | ~280 ms   | gated by `tests/Unit/Robustness/UnicodeAndBoundaryTest::test_engine_handles_1mb_document_in_reasonable_time` to keep regressions out of `main`. |
 | Memory (1 MB / ~1000 detections) | < 8 MB total | input string + detection list (~32 bytes per detection on 64-bit). |
 
+### Dictionary + placeholders (v2.0)
+
+`php benchmarks/DictionaryBenchmark.php 500` — PHP 8.5, Apple M-series, median / p95 per message. «Full» = `redactWithPlaceholders()` with every Italian detector (IBAN, e-mail, card, CF, P.IVA, phone, address) **plus** the dictionary.
+
+| Entries | Index build (once) | Text | Dictionary scan | Full pipeline |
+|---:|---:|---:|---:|---:|
+| 100 | 0.7 ms | 300 chars | 0.020 / 0.022 ms | 0.065 / 0.073 ms |
+| 100 | 0.7 ms | 3,000 chars | 0.164 / 0.168 ms | 0.609 / 0.626 ms |
+| 2,000 | 4.0 ms | 300 chars | 0.034 / 0.034 ms | 0.090 / 0.093 ms |
+| 2,000 | 4.0 ms | 3,000 chars | 0.304 / 0.318 ms | 0.815 / 0.870 ms |
+| 20,000 | 44.0 ms | 300 chars | 0.034 / 0.035 ms | 0.091 / 0.095 ms |
+| 20,000 | 44.0 ms | 3,000 chars | 0.308 / 0.325 ms | 0.813 / 0.852 ms |
+
+The scan cost does not grow with the dictionary (one hash look-up per token); only the one-off index build does. Build the `DictionaryIndex` once per request — or once per tenant per worker — and reuse it. Budget pinned by `tests/Unit/Robustness/DictionaryPerfTest.php` (`perf` group): < 1 ms for a 300-char message with 2,000 entries. Details: [docs/benchmarks.md](docs/benchmarks.md).
+
 NER drivers add **network latency** to the synchronous figures above (NER is opt-in and disabled by default):
 
 - **HuggingFace Inference API** — cold start 10–30 s (model warm-up); warm requests ~150 ms RTT.
@@ -949,7 +1045,14 @@ Both drivers fail open on HTTP error, so a NER outage **cannot** block determini
 - **v1.1.0 (W4.1, this PR)** — first community-style packs land alongside `ItalyPack`:
   - `GermanyPack` — `steuer_id` (mod-11 ISO 7064 per §139b AO), `ust_idnr` (BMF Method 30 per §27a UStG), `phone_de`, `address_de`. 10 valid + 5 invalid + 5 wrong-format checksum fixtures per detector.
   - `SpainPack` — `dni` (23-letter table per RD 1553/2005), `nie`, `cif`, `phone_es`, `address_es`. Same fixture standards.
+- **v2.0.0** — application `DictionaryDetector` (token index, Italian stopwords / common words, candidates), `numbered` strategy + `redactWithPlaceholders()` returning the session map (never persisted), `phone_it` 3-3-4 + date / time / amount / badge guard, `address_it` confidence threshold, per-call `withDetector()` / `onlyDetectors()`. See [UPGRADE.md](UPGRADE.md).
 - **v1.2+ candidates** — `FrancePack` (NIR mod-97 + TVA), `NetherlandsPack` (BSN), `PortugalPack` (NIF). Community PRs welcome — see [CONTRIBUTING-PACKS.md](CONTRIBUTING-PACKS.md).
+
+---
+
+## Upgrade guide v1 → v2
+
+Same package name, new major. Read **[UPGRADE.md](UPGRADE.md)**: two behaviour changes in the Italian pack (addresses now need a civic number by default; `phone_it` finds more numbers and never dates) and one contract change for custom strategies. `RedactorEngine::scan()` / `redact()` keep their signatures.
 
 ---
 

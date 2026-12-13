@@ -29,6 +29,18 @@ namespace Padosoft\PiiRedactor\Detectors;
  * The prefix is anchored on a `\b` word boundary so embedded substrings
  * like `lavia roma 12` do NOT match.
  *
+ * v2.0 — confidence threshold. Every match gets a score:
+ *  - street type + name only (`piazza della Signoria`): 0.3, or 0.4 when the
+ *    street type is capitalised (`Piazza della Signoria`); 0.6 when the
+ *    street type is an address-only form — an abbreviation (`V.le`, `P.zza`,
+ *    `C.so`, `L.go`, `Loc.`) or `Località` — that prose does not use;
+ *  - with a civic number (`via Roma 12`): 0.7 / 0.8 capitalised;
+ *  - with civic number + CAP + city (`Via Roma 12 - 50100 Firenze`): 1.0.
+ * Matches below `$minConfidence` are dropped. The default (0.5) requires a
+ * civic number, so prose like «ci vediamo in piazza della Signoria alle 14»
+ * is left alone. Pass `minConfidence: 0.0` (or config
+ * `pii-redactor.address_it.min_confidence`) to restore the v1 behaviour.
+ *
  * This is a heuristic — there is no postal-code checksum and no street
  * gazetteer lookup. False positives are possible on prose like
  * `Via Crucis Sabato` (where the second token is also capitalised). The
@@ -37,6 +49,20 @@ namespace Padosoft\PiiRedactor\Detectors;
  */
 final class AddressItalianDetector implements Detector
 {
+    public const DEFAULT_MIN_CONFIDENCE = 0.5;
+
+    public const CONFIDENCE_STREET_ONLY = 0.3;
+
+    public const CONFIDENCE_STREET_ONLY_CAPITALISED = 0.4;
+
+    public const CONFIDENCE_STREET_ONLY_ADDRESS_FORM = 0.6;
+
+    public const CONFIDENCE_WITH_CIVIC = 0.7;
+
+    public const CONFIDENCE_WITH_CIVIC_CAPITALISED = 0.8;
+
+    public const CONFIDENCE_WITH_CAP_AND_CITY = 1.0;
+
     /**
      * Compound prefixes ("Via dei", "Via della", ...) are matched as part
      * of the prefix step so the CAPITALIZED street-name anchor that
@@ -78,14 +104,23 @@ final class AddressItalianDetector implements Detector
         '(?:\s+(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ\']*|dell\'|nell\'|sull\'|coll\'|all\'|dei|della|delle|degli|dello|del|di|d\'))*'.
         // 5) Optional civic-number block. Comma optional; `n.` optional;
         //    civic suffix `/A`, `bis`, `ter` optional.
-        '(?:'.
+        '(?<civic>'.
         '\s*,?\s*(?:n\.?\s*)?\d+(?:\s*\/\s*[A-Z]|\s*bis|\s*ter)?'.
         // 6) Optional CAP + city — only when a civic number has been
         //    consumed (the alternative branch below has no civic and no
         //    CAP, so this restriction holds structurally).
-        '(?:\s*-?\s*\d{5}\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ\']+(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ\']+)*)?'.
+        '(?<cap>\s*-?\s*\d{5}\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ\']+(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ\']+)*)?'.
         ')?'.
         '/u';
+
+    public function __construct(
+        private readonly float $minConfidence = self::DEFAULT_MIN_CONFIDENCE,
+    ) {}
+
+    public function minConfidence(): float
+    {
+        return $this->minConfidence;
+    }
 
     public function name(): string
     {
@@ -104,15 +139,29 @@ final class AddressItalianDetector implements Detector
         }
 
         $detections = [];
-        foreach ($matches[0] as $match) {
+        foreach ($matches[0] as $i => $match) {
             $value = (string) $match[0];
             $offset = (int) $match[1];
+
+            $hasCivic = isset($matches['civic'][$i]) && $matches['civic'][$i][1] >= 0 && $matches['civic'][$i][0] !== '';
+            $hasCap = isset($matches['cap'][$i]) && $matches['cap'][$i][1] >= 0 && $matches['cap'][$i][0] !== '';
+            $capitalised = $value[0] >= 'A' && $value[0] <= 'Z';
+            $confidence = match (true) {
+                $hasCivic && $hasCap => self::CONFIDENCE_WITH_CAP_AND_CITY,
+                $hasCivic => $capitalised ? self::CONFIDENCE_WITH_CIVIC_CAPITALISED : self::CONFIDENCE_WITH_CIVIC,
+                preg_match('/^(?:V\.le|P\.zza|C\.so|L\.go|Loc\.|Località)/iu', $value) === 1 => self::CONFIDENCE_STREET_ONLY_ADDRESS_FORM,
+                default => $capitalised ? self::CONFIDENCE_STREET_ONLY_CAPITALISED : self::CONFIDENCE_STREET_ONLY,
+            };
+            if ($confidence < $this->minConfidence) {
+                continue;
+            }
 
             $detections[] = new Detection(
                 detector: $this->name(),
                 value: $value,
                 offset: $offset,
                 length: strlen($value),
+                confidence: $confidence,
             );
         }
 

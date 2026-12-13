@@ -9,7 +9,11 @@ use Padosoft\PiiRedactor\Detectors\Detector;
 use Padosoft\PiiRedactor\Events\PiiRedactionPerformed;
 use Padosoft\PiiRedactor\Exceptions\DetectorException;
 use Padosoft\PiiRedactor\Ner\NerDriver;
+use Padosoft\PiiRedactor\Placeholders\PlaceholderMap;
+use Padosoft\PiiRedactor\Placeholders\RedactionResult;
 use Padosoft\PiiRedactor\Reports\DetectionReport;
+use Padosoft\PiiRedactor\Strategies\DetectionAwareStrategy;
+use Padosoft\PiiRedactor\Strategies\NumberedPlaceholderStrategy;
 use Padosoft\PiiRedactor\Strategies\RedactionStrategy;
 
 /**
@@ -33,6 +37,12 @@ use Padosoft\PiiRedactor\Strategies\RedactionStrategy;
  * NER driver: optional pluggable named-entity recognition driver. When set,
  * its detections are merged into the same overlap-resolution pipeline as
  * the registered Detector list. Default null preserves v0.1 behavior.
+ *
+ * v2.0: per-call detector sets (withDetector / withoutDetectors /
+ * onlyDetectors return clones, so a tenant dictionary never lands on the
+ * shared singleton), DetectionAwareStrategy support (replacements computed
+ * left-to-right), and redactWithPlaceholders() returning the text plus the
+ * numbered placeholder map.
  */
 final class RedactorEngine
 {
@@ -40,6 +50,15 @@ final class RedactorEngine
      * @var array<string, Detector>
      */
     private array $detectors = [];
+
+    /**
+     * @var array<string, string>
+     */
+    private array $placeholderPrefixes = [];
+
+    private string $placeholderFormat = NumberedPlaceholderStrategy::DEFAULT_FORMAT;
+
+    private bool $placeholderOriginals = false;
 
     public function __construct(
         private RedactionStrategy $strategy,
@@ -122,6 +141,93 @@ final class RedactorEngine
         return $clone;
     }
 
+    /**
+     * Clone with one extra detector (replaces a detector with the same name).
+     * The receiver is untouched — use it for per-request / per-tenant
+     * detectors such as a DictionaryDetector.
+     */
+    public function withDetector(Detector $detector): self
+    {
+        $clone = clone $this;
+        $clone->register($detector);
+
+        return $clone;
+    }
+
+    /**
+     * Clone without the named detectors.
+     */
+    public function withoutDetectors(string ...$names): self
+    {
+        $clone = clone $this;
+        foreach ($names as $name) {
+            unset($clone->detectors[$name]);
+        }
+
+        return $clone;
+    }
+
+    /**
+     * Clone keeping only the named detectors (unknown names are ignored).
+     */
+    public function onlyDetectors(string ...$names): self
+    {
+        $clone = clone $this;
+        $clone->detectors = array_intersect_key($clone->detectors, array_flip($names));
+
+        return $clone;
+    }
+
+    /**
+     * Clone with the numbered-placeholder settings used by
+     * redactWithPlaceholders().
+     *
+     * @param  array<string, string>  $prefixes  type → prefix (merged over the defaults).
+     */
+    public function withPlaceholderOptions(array $prefixes = [], ?string $format = null, ?bool $includeOriginals = null): self
+    {
+        $clone = clone $this;
+        $clone->placeholderPrefixes = array_merge($clone->placeholderPrefixes, $prefixes);
+        $clone->placeholderFormat = $format ?? $clone->placeholderFormat;
+        $clone->placeholderOriginals = $includeOriginals ?? $clone->placeholderOriginals;
+
+        return $clone;
+    }
+
+    /**
+     * Redact with numbered placeholders stable within a session.
+     *
+     * Pass the map returned by the previous call of the same conversation
+     * (object or its toArray() form) to keep the numbering; null starts a new
+     * session. The returned map is NEVER persisted by the package.
+     *
+     * When the engine is disabled the text is returned unchanged together
+     * with the (unchanged) map.
+     *
+     * @param  PlaceholderMap|array<string, mixed>|null  $map
+     */
+    public function redactWithPlaceholders(string $text, PlaceholderMap|array|null $map = null): RedactionResult
+    {
+        if (is_array($map)) {
+            $map = PlaceholderMap::fromArray($map);
+        }
+        $strategy = new NumberedPlaceholderStrategy(
+            $map,
+            $this->placeholderPrefixes,
+            $this->placeholderFormat,
+            $this->placeholderOriginals,
+        );
+
+        if (! $this->enabled || $text === '') {
+            return new RedactionResult($text, $strategy->map(), new DetectionReport([]));
+        }
+
+        $detections = $this->collectDetections($text);
+        $output = $this->substitute($text, $detections, $strategy);
+
+        return new RedactionResult($output, $strategy->map(), new DetectionReport($detections));
+    }
+
     public function scan(string $text): DetectionReport
     {
         return new DetectionReport($this->collectDetections($text));
@@ -139,15 +245,31 @@ final class RedactorEngine
             return $text;
         }
 
-        // Apply replacements right-to-left so that earlier offsets remain valid.
+        return $this->substitute($text, $detections, $strategy);
+    }
+
+    /**
+     * @param  list<Detection>  $detections
+     */
+    private function substitute(string $text, array $detections, RedactionStrategy $strategy): string
+    {
+        // Replacements are COMPUTED left-to-right (stateful strategies number
+        // in reading order) and APPLIED right-to-left so that earlier offsets
+        // remain valid.
+        $replacements = [];
+        foreach ($detections as $i => $d) {
+            $replacements[$i] = $strategy instanceof DetectionAwareStrategy
+                ? $strategy->applyDetection($d)
+                : $strategy->apply($d->value, $d->detector);
+        }
+
         $output = $text;
         for ($i = count($detections) - 1; $i >= 0; $i--) {
             $d = $detections[$i];
-            $replacement = $strategy->apply($d->value, $d->detector);
-            $output = substr_replace($output, $replacement, $d->offset, $d->length);
+            $output = substr_replace($output, $replacements[$i], $d->offset, $d->length);
         }
 
-        if ($this->auditTrailEnabled) {
+        if ($this->auditTrailEnabled && $detections !== []) {
             PiiRedactionPerformed::dispatch(
                 $this->countsByDetector($detections),
                 count($detections),

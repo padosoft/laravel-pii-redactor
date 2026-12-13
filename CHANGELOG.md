@@ -6,6 +6,34 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-13
+
+Same package name, new major. Upgrade notes: [UPGRADE.md](UPGRADE.md).
+
+### Added — application dictionary
+- **`Detectors\DictionaryDetector`** — matches entries supplied by the host (people, sites, departments, companies, address-book labels). Sources: iterable, lazy Closure, `Dictionary\DictionaryProvider`, or a shared `Dictionary\DictionaryIndex`. Detections carry `entityType` and the full `candidates` list (type + id + match kind + host meta).
+- **`Dictionary\DictionaryIndex`** — token-level phrase index (one hash map, no regex per entry): case- and accent-insensitive, apostrophes / hyphens, «Nome Cognome» + «Cognome Nome», bare surname / first name with every candidate, longest match, no join across punctuation. Scan cost independent of the dictionary size.
+- **`Dictionary\DictionaryOptions`** + config `pii-redactor.dictionary` — `single_token` (`candidates` / `unique` / `off`), bare first name / surname switches, `min_token_length`, `single_token_requires_capital`, Italian `stopwords` and `common_words` (`Dictionary\ItalianWordLists`, extendable), `max_candidates`, `type_priority`.
+
+### Added — numbered placeholders
+- **`Strategies\NumberedPlaceholderStrategy`** (`numbered`) — `[persona-1]`, `[sede-2]`, `[email-1]`, `[telefono-1]`, stable within a session; configurable prefixes per type and format.
+- **`RedactorEngine::redactWithPlaceholders()`** / `Pii::redactWithPlaceholders()` → `Placeholders\RedactionResult { text, map, report }`. **`Placeholders\PlaceholderMap`** (`toArray()` / `fromArray()`, `candidates()`, `placeholdersIn()`): passed back on the next message to keep the numbering. Never persisted; no plain text by default (ids + keyed HMAC fingerprints, `include_originals` opt-in).
+- **`Strategies\DetectionAwareStrategy`** — optional strategy contract receiving the whole `Detection`.
+- `RedactorEngine::withDetector()`, `withoutDetectors()`, `onlyDetectors()`, `withPlaceholderOptions()` (clones; the singleton is never mutated).
+
+### Changed — Italian pack (behaviour)
+- **`phone_it`**: 3-3-4 (`333 123 4567`), 3-3-3, 3-2-2-3 and grouped landlines (`055 123 4567`, `02 1234 5678`); new `Detectors\Support\NumericContextGuard` excludes dates, times, amounts, `CAP`, keyword-introduced identifiers (badge, matricola…) and host regexes (config `pii-redactor.phone_it`). Landlines never start with `00`; numbers glued to letters are rejected; over-long digit runs are trimmed.
+- **`address_it`**: confidence score (0.3–1.0, `Detection::$confidence`) and threshold `pii-redactor.address_it.min_confidence` (default 0.5 = civic number required, address-only forms like `V.le` / `Loc.` excepted).
+- `RedactorEngine::redact()` computes replacements left-to-right (applied right-to-left as before).
+- `RedactionStrategyFactory::names()` includes `numbered`.
+- `Detection` gains optional `entityType`, `candidates`, `confidence` + `type()`.
+
+### Performance
+- `benchmarks/DictionaryBenchmark.php`: dictionary scan ~0.03 ms (300 chars) / ~0.31 ms (3,000 chars) with 2,000 **or** 20,000 entries; full Italian pipeline + dictionary + placeholders ~0.09 ms / ~0.82 ms. Index build 4 ms (2,000) / 44 ms (20,000). See [docs/benchmarks.md](docs/benchmarks.md).
+
+### Unchanged
+- IBAN mod-97, e-mail, Luhn cards, codice fiscale with omocodia, partita IVA; `mask` / `hash` / `tokenise` / `drop`; token stores, tenancy, NER, YAML rules; `scan()` / `redact()` signatures.
+
 ## [1.4.0] - 2026-06-24
 
 ### Added — tenant-aware reversible vault

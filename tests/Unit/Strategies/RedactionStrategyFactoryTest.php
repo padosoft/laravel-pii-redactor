@@ -25,7 +25,7 @@ final class RedactionStrategyFactoryTest extends TestCase
     {
         $factory = $this->app->make(RedactionStrategyFactory::class);
 
-        $this->assertSame(['mask', 'hash', 'tokenise', 'drop'], $factory->names());
+        $this->assertSame(['mask', 'hash', 'tokenise', 'drop', 'numbered'], $factory->names());
     }
 
     public function test_builds_all_supported_strategies(): void

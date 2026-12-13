@@ -8,6 +8,7 @@ use Padosoft\PiiRedactor\Detectors\AddressItalianDetector;
 use Padosoft\PiiRedactor\Detectors\CodiceFiscaleDetector;
 use Padosoft\PiiRedactor\Detectors\PartitaIvaDetector;
 use Padosoft\PiiRedactor\Detectors\PhoneItalianDetector;
+use Padosoft\PiiRedactor\Detectors\Support\NumericContextGuard;
 use Padosoft\PiiRedactor\Packs\PackContract;
 
 /**
@@ -36,9 +37,19 @@ use Padosoft\PiiRedactor\Packs\PackContract;
  * are. The default `config('pii-redactor.packs')` value enables this
  * pack; existing v0.x deployments continue to see the same detectors
  * registered automatically.
+ *
+ * v2.0: the pack takes the address confidence threshold and the phone
+ * false-positive guard as constructor arguments. The service provider builds
+ * it from `pii-redactor.address_it` / `pii-redactor.phone_it`; a bare
+ * `new ItalyPack` uses the v2 defaults.
  */
 final class ItalyPack implements PackContract
 {
+    public function __construct(
+        private readonly float $addressMinConfidence = AddressItalianDetector::DEFAULT_MIN_CONFIDENCE,
+        private readonly ?NumericContextGuard $phoneGuard = null,
+    ) {}
+
     public function name(): string
     {
         return 'italy';
@@ -62,8 +73,8 @@ final class ItalyPack implements PackContract
         return [
             new CodiceFiscaleDetector,
             new PartitaIvaDetector,
-            new PhoneItalianDetector,
-            new AddressItalianDetector,
+            new PhoneItalianDetector($this->phoneGuard),
+            new AddressItalianDetector($this->addressMinConfidence),
         ];
     }
 }
