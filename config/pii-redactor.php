@@ -29,8 +29,10 @@ return [
     | Default redaction strategy
     |--------------------------------------------------------------------------
     |
-    | One of: 'mask', 'hash', 'tokenise', 'drop'. The default strategy is
-    | applied when callers do not pass an override to Pii::redact().
+    | One of: 'mask', 'hash', 'tokenise', 'drop', 'numbered'. The default
+    | strategy is applied when callers do not pass an override to
+    | Pii::redact(). For numbered placeholders WITH the session map, call
+    | Pii::redactWithPlaceholders() instead (see 'placeholders' below).
     |
     */
     'strategy' => env('PII_REDACTOR_STRATEGY', 'mask'),
@@ -335,6 +337,95 @@ return [
         // \Padosoft\PiiRedactor\Packs\Germany\GermanyPack::class,
         // Uncomment to enable Spanish PII detection (DNI, NIE, CIF, Spanish phone/address):
         // \Padosoft\PiiRedactor\Packs\Spain\SpainPack::class,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Italian phone numbers — false-positive guard (v2.0)
+    |--------------------------------------------------------------------------
+    |
+    | A phone candidate overlapping a date (12/03/2026, 01 02 2026,
+    | 2026-03-12), a time (08.30), an amount (€ 1.250,00), a «CAP 50100», or
+    | an identifier introduced by one of the keywords (badge, matricola…) is
+    | discarded. `exclude_keywords` REPLACES the default list;
+    | `extra_exclude_keywords` appends to it. `exclude_patterns` are extra
+    | PCRE patterns (e.g. your badge format '/\bB\d{8}\b/').
+    |
+    */
+    'phone_it' => [
+        'exclude_dates' => true,
+        'exclude_times' => true,
+        'exclude_amounts' => true,
+        'exclude_postal_codes' => true,
+        // 'exclude_keywords' => [...],   // default: NumericContextGuard::DEFAULT_KEYWORDS
+        'extra_exclude_keywords' => [],
+        'exclude_patterns' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Italian addresses — confidence threshold (v2.0)
+    |--------------------------------------------------------------------------
+    |
+    | 0.3 street name only (lower-case type) · 0.4 street name only
+    | (capitalised) · 0.7 / 0.8 with civic number · 1.0 with civic + CAP +
+    | city. Default 0.5 = a civic number is required, so «piazza della
+    | Signoria alle 14» is NOT an address. Set 0.0 for the v1 behaviour.
+    |
+    */
+    'address_it' => [
+        'min_confidence' => (float) env('PII_REDACTOR_ADDRESS_MIN_CONFIDENCE', 0.5),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Application dictionary (v2.0)
+    |--------------------------------------------------------------------------
+    |
+    | Defaults for DictionaryDetector instances built with
+    | app(DictionaryOptions::class). The dictionary itself (people, sites,
+    | departments…) is supplied by the host per request/tenant — never here.
+    |
+    | single_token: 'candidates' (match a bare first name / surname listing
+    |   every candidate), 'unique' (only when one entry owns it), 'off'.
+    | stopwords / common_words: null = Italian defaults
+    |   (Dictionary\ItalianWordLists); extra_* append to them.
+    |
+    */
+    'dictionary' => [
+        'single_token' => 'candidates',
+        'match_first_name_alone' => true,
+        'match_last_name_alone' => true,
+        'min_token_length' => 3,
+        'single_token_requires_capital' => false,
+        'stopwords' => null,
+        'extra_stopwords' => [],
+        'common_words' => null,
+        'extra_common_words' => [],
+        'max_candidates' => 50,
+        'type_priority' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Numbered placeholders (v2.0)
+    |--------------------------------------------------------------------------
+    |
+    | Used by Pii::redactWithPlaceholders() and the 'numbered' strategy:
+    | [persona-1], [sede-2], [email-1], [telefono-1]. `prefixes` maps a type
+    | (detector name or dictionary entry type) to its prefix and is merged
+    | over the defaults. `include_originals` puts the matched text in the
+    | returned map (off by default: the map then holds only ids and keyed
+    | fingerprints). The map is returned to the caller and never persisted.
+    |
+    */
+    'placeholders' => [
+        'format' => '[%s-%d]',
+        'prefixes' => [
+            // 'phone_it' => 'telefono',
+            // 'sede' => 'luogo',
+        ],
+        'include_originals' => false,
     ],
 
 ];

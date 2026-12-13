@@ -1,6 +1,6 @@
 {
     "name": "padosoft/laravel-pii-redactor",
-    "description": "Italian-first PII redaction pipeline for Laravel: deterministic regex + checksum-validated detectors (codice fiscale, P.IVA, IBAN), pluggable strategies (mask / hash / tokenise / drop), GDPR + EU AI Act ready.",
+    "description": "Italian-first PII redaction pipeline for Laravel: deterministic regex + checksum-validated detectors (codice fiscale, P.IVA, IBAN), application dictionary (people, sites, departments) with numbered placeholders, pluggable strategies (mask / hash / tokenise / drop / numbered), GDPR + EU AI Act ready.",
     "type": "library",
     "license": "Apache-2.0",
     "keywords": [
@@ -17,7 +17,10 @@
         "partita-iva",
         "iban",
         "luhn",
-        "compliance"
+        "compliance",
+        "dictionary",
+        "placeholders",
+        "pseudonymization"
     ],
     "authors": [
         {
@@ -66,5 +69,8 @@
     "prefer-stable": true,
     "config": {
         "sort-packages": true
+    },
+    "scripts": {
+        "bench": "php benchmarks/DictionaryBenchmark.php"
     }
 }

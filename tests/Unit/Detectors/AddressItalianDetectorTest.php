@@ -186,13 +186,20 @@ final class AddressItalianDetectorTest extends TestCase
         $this->assertSame('Via Roma 12 - 50100 Firenze', $hits[0]->value);
     }
 
-    public function test_detects_address_without_civic_number(): void
+    public function test_detects_address_without_civic_number_when_threshold_is_lowered(): void
     {
-        $detector = new AddressItalianDetector;
+        // v2.0: a bare street name scores 0.4 — below the 0.5 default.
+        $detector = new AddressItalianDetector(minConfidence: 0.0);
         $hits = $detector->detect('Ci vediamo in Via Roma alle dieci.');
 
         $this->assertCount(1, $hits);
         $this->assertSame('Via Roma', $hits[0]->value);
+        $this->assertSame(AddressItalianDetector::CONFIDENCE_STREET_ONLY_CAPITALISED, $hits[0]->confidence);
+    }
+
+    public function test_default_threshold_skips_address_without_civic_number(): void
+    {
+        $this->assertSame([], (new AddressItalianDetector)->detect('Ci vediamo in Via Roma alle dieci.'));
     }
 
     public function test_does_not_detect_lowercase_street_name(): void

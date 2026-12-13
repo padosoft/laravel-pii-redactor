@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Padosoft\PiiRedactor;
 
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\Factory;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Foundation\Application;
@@ -12,14 +13,19 @@ use Padosoft\PiiRedactor\Console\PiiScanCommand;
 use Padosoft\PiiRedactor\Contracts\TenantResolver;
 use Padosoft\PiiRedactor\CustomRules\CustomRuleDetector;
 use Padosoft\PiiRedactor\CustomRules\YamlCustomRuleLoader;
+use Padosoft\PiiRedactor\Detectors\AddressItalianDetector;
 use Padosoft\PiiRedactor\Detectors\Detector;
+use Padosoft\PiiRedactor\Detectors\Support\NumericContextGuard;
+use Padosoft\PiiRedactor\Dictionary\DictionaryOptions;
 use Padosoft\PiiRedactor\Exceptions\CustomRuleException;
 use Padosoft\PiiRedactor\Exceptions\DetectorException;
 use Padosoft\PiiRedactor\Exceptions\StrategyException;
 use Padosoft\PiiRedactor\Ner\NerDriver;
 use Padosoft\PiiRedactor\Ner\StubNerDriver;
 use Padosoft\PiiRedactor\Packs\DetectorPackRegistry;
+use Padosoft\PiiRedactor\Packs\Italy\ItalyPack;
 use Padosoft\PiiRedactor\Packs\PackContract;
+use Padosoft\PiiRedactor\Strategies\NumberedPlaceholderStrategy;
 use Padosoft\PiiRedactor\Strategies\RedactionStrategy;
 use Padosoft\PiiRedactor\Strategies\RedactionStrategyFactory;
 use Padosoft\PiiRedactor\Tenancy\ContainerTenantResolver;
@@ -65,6 +71,28 @@ final class PiiRedactorServiceProvider extends ServiceProvider
         $this->app->singleton(RedactionStrategy::class, fn (Application $app): RedactionStrategy => $app
             ->make(RedactionStrategyFactory::class)
             ->make());
+        // `numbered` is stateful: never kept as a shared container instance.
+        // The instance is dropped right after resolution, so every
+        // resolution gets a fresh session (the engine also refreshes its own
+        // default on each redact() call, see RedactorEngine::redact()).
+        $this->app->afterResolving(RedactionStrategy::class, function (RedactionStrategy $strategy, Container $container): void {
+            if ($strategy instanceof NumberedPlaceholderStrategy) {
+                $container->forgetInstance(RedactionStrategy::class);
+            }
+        });
+
+        // v2.0: the Italian pack is configured from `address_it` / `phone_it`.
+        // `bindIf` so a host binding of its own ItalyPack wins.
+        $this->app->bindIf(ItalyPack::class, fn (Application $app): ItalyPack => new ItalyPack(
+            (float) $app['config']->get('pii-redactor.address_it.min_confidence', AddressItalianDetector::DEFAULT_MIN_CONFIDENCE),
+            $this->buildPhoneGuard((array) $app['config']->get('pii-redactor.phone_it', [])),
+        ));
+
+        // Dictionary tuning shared by every DictionaryDetector the host builds
+        // with `app(DictionaryOptions::class)`.
+        $this->app->bindIf(DictionaryOptions::class, fn (Application $app): DictionaryOptions => DictionaryOptions::fromConfig(
+            (array) $app['config']->get('pii-redactor.dictionary', []),
+        ));
 
         $this->app->singleton(DetectorPackRegistry::class, function (Application $app): DetectorPackRegistry {
             $packs = (array) $app['config']->get('pii-redactor.packs', []);
@@ -112,11 +140,16 @@ final class PiiRedactorServiceProvider extends ServiceProvider
             $auditTrailEnabled = $structured || $flat;
             $nerDriver = $app->make(NerDriver::class);
 
-            $engine = new RedactorEngine(
+            $factory = $app->make(RedactionStrategyFactory::class);
+            $engine = (new RedactorEngine(
                 $app->make(RedactionStrategy::class),
                 (bool) $app['config']->get('pii-redactor.enabled', true),
                 $auditTrailEnabled,
                 $nerDriver,
+            ))->withPlaceholderOptions(
+                $factory->placeholderPrefixes(),
+                $factory->placeholderFormat(),
+                (bool) $app['config']->get('pii-redactor.placeholders.include_originals', false),
             );
 
             $detectors = (array) $app['config']->get('pii-redactor.detectors', []);
@@ -254,6 +287,26 @@ final class PiiRedactorServiceProvider extends ServiceProvider
                 $driver,
             )),
         };
+    }
+
+    /**
+     * @param  array<mixed>  $config
+     */
+    private function buildPhoneGuard(array $config): NumericContextGuard
+    {
+        $list = static fn (mixed $v): array => is_array($v) ? array_values(array_filter($v, 'is_string')) : [];
+        $keywords = array_key_exists('exclude_keywords', $config) && is_array($config['exclude_keywords'])
+            ? $list($config['exclude_keywords'])
+            : NumericContextGuard::DEFAULT_KEYWORDS;
+
+        return new NumericContextGuard(
+            dates: (bool) ($config['exclude_dates'] ?? true),
+            times: (bool) ($config['exclude_times'] ?? true),
+            amounts: (bool) ($config['exclude_amounts'] ?? true),
+            postalCodes: (bool) ($config['exclude_postal_codes'] ?? true),
+            keywords: array_values(array_merge($keywords, $list($config['extra_exclude_keywords'] ?? []))),
+            patterns: $list($config['exclude_patterns'] ?? []),
+        );
     }
 
     private function stringOrNull(mixed $raw): ?string

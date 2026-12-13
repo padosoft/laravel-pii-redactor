@@ -45,7 +45,7 @@ final class RedactionStrategyFactory
      */
     public function names(): array
     {
-        return ['mask', 'hash', 'tokenise', 'drop'];
+        return ['mask', 'hash', 'tokenise', 'drop', 'numbered'];
     }
 
     public function make(?string $name = null): RedactionStrategy
@@ -66,11 +66,42 @@ final class RedactionStrategyFactory
                 legacyTenantId: $this->legacyTenantId(),
             ),
             'drop' => new DropStrategy,
+            // A FRESH session map on every make(): the numbered strategy is
+            // stateful, never share one instance across requests.
+            'numbered' => new NumberedPlaceholderStrategy(
+                null,
+                $this->placeholderPrefixes(),
+                $this->placeholderFormat(),
+                (bool) $this->config->get('pii-redactor.placeholders.include_originals', false),
+            ),
             default => throw new StrategyException(sprintf(
-                'Unknown PII redaction strategy [%s]. Valid: mask, hash, tokenise, drop.',
+                'Unknown PII redaction strategy [%s]. Valid: mask, hash, tokenise, drop, numbered.',
                 $strategy,
             )),
         };
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function placeholderPrefixes(): array
+    {
+        $raw = $this->config->get('pii-redactor.placeholders.prefixes', []);
+        $out = [];
+        foreach (is_array($raw) ? $raw : [] as $type => $prefix) {
+            if (is_string($type) && is_string($prefix) && $prefix !== '') {
+                $out[$type] = $prefix;
+            }
+        }
+
+        return $out;
+    }
+
+    public function placeholderFormat(): string
+    {
+        $raw = $this->config->get('pii-redactor.placeholders.format');
+
+        return is_string($raw) && $raw !== '' ? $raw : NumberedPlaceholderStrategy::DEFAULT_FORMAT;
     }
 
     private function requireSalt(mixed $raw): string
