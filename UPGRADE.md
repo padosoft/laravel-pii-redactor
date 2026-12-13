@@ -115,6 +115,11 @@ returns `->text`, `->map` (`PlaceholderMap`, `toArray()` / `fromArray()`),
 `->report`. The package never stores the map. Prefixes and format:
 `config('pii-redactor.placeholders')` or `->withPlaceholderOptions()`.
 
+> **Security — where the map lives.** The map contains the per-session HMAC `secret`. Whoever holds both the map and a guess can confirm low-entropy values (a phone number, an e-mail) by recomputing the fingerprint. Keep it server-side, in the conversation state. If your app stores it client-side (cookie, hidden field, browser storage, mobile app), **encrypt** it (e.g. Laravel `Crypt::encryptString()`), don't just sign it: a signature stops tampering but leaves the secret and the candidate ids readable. Treat a decrypted map as confidential as the conversation itself.
+
+With `pii-redactor.strategy = numbered`, each `Pii::redact()` call starts an
+isolated session; the container never shares the stateful strategy.
+
 ### Per-call detector sets
 
 `withDetector()`, `withoutDetectors(...)`, `onlyDetectors(...)` return

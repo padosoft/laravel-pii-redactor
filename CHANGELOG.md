@@ -18,6 +18,7 @@ Same package name, new major. Upgrade notes: [UPGRADE.md](UPGRADE.md).
 ### Added — numbered placeholders
 - **`Strategies\NumberedPlaceholderStrategy`** (`numbered`) — `[persona-1]`, `[sede-2]`, `[email-1]`, `[telefono-1]`, stable within a session; configurable prefixes per type and format.
 - **`RedactorEngine::redactWithPlaceholders()`** / `Pii::redactWithPlaceholders()` → `Placeholders\RedactionResult { text, map, report }`. **`Placeholders\PlaceholderMap`** (`toArray()` / `fromArray()`, `candidates()`, `placeholdersIn()`): passed back on the next message to keep the numbering. Never persisted; no plain text by default (ids + keyed HMAC fingerprints, `include_originals` opt-in).
+- `numbered` as configured default strategy: one isolated session per `redact()` call (never shared by the singleton engine / container). Security note on the map's HMAC secret: encrypt it if stored client-side.
 - **`Strategies\DetectionAwareStrategy`** — optional strategy contract receiving the whole `Detection`.
 - `RedactorEngine::withDetector()`, `withoutDetectors()`, `onlyDetectors()`, `withPlaceholderOptions()` (clones; the singleton is never mutated).
 

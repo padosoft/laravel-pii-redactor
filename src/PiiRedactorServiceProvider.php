@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Padosoft\PiiRedactor;
 
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\Factory;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Foundation\Application;
@@ -24,6 +25,7 @@ use Padosoft\PiiRedactor\Ner\StubNerDriver;
 use Padosoft\PiiRedactor\Packs\DetectorPackRegistry;
 use Padosoft\PiiRedactor\Packs\Italy\ItalyPack;
 use Padosoft\PiiRedactor\Packs\PackContract;
+use Padosoft\PiiRedactor\Strategies\NumberedPlaceholderStrategy;
 use Padosoft\PiiRedactor\Strategies\RedactionStrategy;
 use Padosoft\PiiRedactor\Strategies\RedactionStrategyFactory;
 use Padosoft\PiiRedactor\Tenancy\ContainerTenantResolver;
@@ -69,6 +71,15 @@ final class PiiRedactorServiceProvider extends ServiceProvider
         $this->app->singleton(RedactionStrategy::class, fn (Application $app): RedactionStrategy => $app
             ->make(RedactionStrategyFactory::class)
             ->make());
+        // `numbered` is stateful: never kept as a shared container instance.
+        // The instance is dropped right after resolution, so every
+        // resolution gets a fresh session (the engine also refreshes its own
+        // default on each redact() call, see RedactorEngine::redact()).
+        $this->app->afterResolving(RedactionStrategy::class, function (RedactionStrategy $strategy, Container $container): void {
+            if ($strategy instanceof NumberedPlaceholderStrategy) {
+                $container->forgetInstance(RedactionStrategy::class);
+            }
+        });
 
         // v2.0: the Italian pack is configured from `address_it` / `phone_it`.
         // `bindIf` so a host binding of its own ItalyPack wins.

@@ -135,6 +135,17 @@ final class NumberedPlaceholderStrategy implements DetectionAwareStrategy
     }
 
     /**
+     * A new, EMPTY session with the same prefixes / format / originals
+     * setting. The engine uses it so a numbered DEFAULT strategy held by a
+     * long-lived singleton (Octane, queue workers) never carries counters,
+     * fingerprints, candidates or originals from one call to the next.
+     */
+    public function fresh(): self
+    {
+        return new self(null, $this->prefixes, $this->format, $this->includeOriginals);
+    }
+
+    /**
      * Snapshot of the session map (previous entries + the new ones).
      */
     public function map(): PlaceholderMap

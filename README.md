@@ -481,6 +481,10 @@ $turn2->map->placeholdersIn($aiAnswer);         // which placeholders the AI use
 
 No plain text by default: dictionary matches carry only the ids you supplied; pattern matches (e-mail, phone, IBAN…) carry a keyed HMAC so the same value reuses its placeholder. Set `placeholders.include_originals = true` only if you need to restore the values yourself. Prefixes per type (`placeholders.prefixes`) and the format (`[%s-%d]`) are configurable.
 
+> **Security — where the map lives.** The map contains the per-session HMAC `secret`. Whoever holds both the map and a guess can confirm low-entropy values (a phone number, an e-mail) by recomputing the fingerprint. Keep it server-side, in the conversation state. If your app stores it client-side (cookie, hidden field, browser storage, mobile app), **encrypt** it (e.g. Laravel `Crypt::encryptString()`), don't just sign it: a signature stops tampering but leaves the secret and the candidate ids readable. Treat a decrypted map as confidential as the conversation itself.
+
+With `strategy = numbered` as the configured default, every `redact()` call is an isolated session (fresh counters): the singleton engine never carries state between requests, queue jobs or Octane workers. Use `redactWithPlaceholders()` when you want a session spanning several messages.
+
 ---
 
 ## Usage examples

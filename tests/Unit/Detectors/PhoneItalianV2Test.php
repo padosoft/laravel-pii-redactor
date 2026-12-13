@@ -94,6 +94,12 @@ final class PhoneItalianV2Test extends TestCase
         $this->assertSame(['333 123 4567'], $this->values('Il 01 02 2026 chiamami al 333 123 4567, entro il 03/02/2026.'));
     }
 
+    public function test_two_phones_separated_only_by_spaces_are_both_found(): void
+    {
+        $this->assertSame(['02 12345678', '06 87654321'], $this->values('02 12345678 06 87654321'));
+        $this->assertSame(['333 123 4567', '055 1234567'], $this->values('333 123 4567 055 1234567'));
+    }
+
     public function test_over_long_digit_run_is_trimmed_to_the_phone(): void
     {
         $this->assertSame(['055 1234567'], $this->values('055 1234567 12345678'));

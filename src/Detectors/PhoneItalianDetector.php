@@ -65,29 +65,34 @@ final class PhoneItalianDetector implements Detector
             return [];
         }
 
-        $matches = [];
-        if (preg_match_all(self::PATTERN, $text, $matches, PREG_OFFSET_CAPTURE) === false || $matches[0] === []) {
-            return [];
-        }
-
-        $protected = $this->guard->protectedSpans($text);
-
+        $protected = null;
         $detections = [];
-        foreach ($matches[0] as $match) {
-            $value = $this->trimToLength((string) $match[0]);
-            if ($value === null) {
+        $cursor = 0;
+        $textLength = strlen($text);
+
+        // Manual scan instead of preg_match_all: when a raw match is trimmed
+        // (two numbers separated only by spaces glued into one run) or
+        // rejected by the guard, scanning RESUMES right after the kept phone
+        // (or one byte after the rejected start), so the following number is
+        // still examined on its own.
+        while ($cursor < $textLength && preg_match(self::PATTERN, $text, $m, PREG_OFFSET_CAPTURE, $cursor) === 1) {
+            $offset = (int) $m[0][1];
+            $value = $this->trimToLength((string) $m[0][0]);
+            $protected ??= $this->guard->protectedSpans($text);
+
+            if ($value === null || NumericContextGuard::overlaps($protected, $offset, strlen($value))) {
+                $cursor = $offset + 1;
+
                 continue;
             }
-            $offset = (int) $match[1];
-            if (NumericContextGuard::overlaps($protected, $offset, strlen($value))) {
-                continue;
-            }
+
             $detections[] = new Detection(
                 detector: $this->name(),
                 value: $value,
                 offset: $offset,
                 length: strlen($value),
             );
+            $cursor = $offset + strlen($value);
         }
 
         return $detections;

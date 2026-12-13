@@ -240,6 +240,11 @@ final class RedactorEngine
         }
 
         $strategy = $override ?? $this->strategy;
+        if ($override === null && $strategy instanceof NumberedPlaceholderStrategy) {
+            // Stateful default held by the (singleton) engine: one fresh,
+            // isolated session per call — never state shared across requests.
+            $strategy = $strategy->fresh();
+        }
         $detections = $this->collectDetections($text);
         if ($detections === []) {
             return $text;
